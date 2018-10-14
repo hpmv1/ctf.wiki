@@ -44,5 +44,23 @@ So with that, we managed to leak both libc and heap addresses at the same time.
 # Writing to GOT
 This is tricky. We need to invoke `memcpy(<GOT addr>, <ptr to ptr to system>, ...)`, so we need to control `ops` of both the old and new function, and to do that we need some struct to alias the memory and place a user-controlled value at the +8 position, and the only one that works is `operation` which has a `v` we control. However, if we alias a `funcdef` with an `operation`, the operation type aliases the name pointer, but none of 0 - 8 are valid pointers, and we need to reference the function by name in order to redefine it to call `memcpy`. So that doesn't work.
 
-`stack_el` also seems to not work because the `next` pointer is not controlled by us... or is it? It turns out we can! 
+`stack_el` also seems to not work because the `next` pointer is not controlled by us... or is it? It turns out we can, by using the same `memcpy` technique again: suppose the stack is A -> B -> ... and A aliases the memory of `funcdef` F. By redefining `F`, we can overwrite `B`'s memory with the new ops! Now if `B` also aliases another `funcdef` G, then G's `ops` point to an arbitrary value we control. However, we still have a problem: each function allocates 3 times, so if we free two functions and try to alias them with two stack elements, we'd need to make 2 dummy allocations in between! We can try to get around this by making `name` and `ops` go to separate fastbins, but that actually backfires because we won't be able to overwrite `B` (the realloc will see that `B` is too small) anymore.
+
+Fortunately, we can actually pop `B` even if it has an invalid `next` pointer, and some time later we can push a stack element again, and it will still have the same `next` pointer. So we'll just alias it to a `funcdef` later.
+
+So here it goes:
+
+* `0` to push a stack element we'll use later. We'll call this stack element `S`. Stack is now `S` -> ...
+* `: A 1 0 : B 1 0` to define two functions `A` and `B`.
+* `: AR 1 : A 1 0 : BR 1 : B 1 0` which each redefines `A` and `B`. We'll refer to these instances of `funcdef` by `A'` and `B'` for clarity.
+* `BR AR`. The fastbin freelist now looks like `A'` -> `?` -> `?` -> `B'` -> `?` -> `?`. I used `?` because we won't care anymore what they actually contain.
+* `4194336` which aliases `A'` to a new stack element and points its name to `@` (0x400020) and ops to the previous stack frame which spells `CONSTANT <some heap addr>`. freelist is now `?` -> `?` -> `B'` -> `?` -> `?` and stack is now `A'` -> `S` -> ...
+* `: C 1 6298576`. Reading a function allocates 3 times and the last one is `ops`, which aliases `B'` and gets the memory values `(0x0, 0x601bd0)`, the latter being the GOT of `scanf` minus 8. freelist is now `?` -> `?` which is no longer interesting.
+* `AR` which defines `A'` which is now named `@`.
+* `: @ 1 <address of B'>`. This is a deterministic heap address we can calculate by gdb. This triggers a `memcpy` from the new `ops` that contain `(0x0, &B')` to `A'.ops` which is `A'.next` which is `S`. In other words this sets `S.next = &B'`. The stack is now `A'` -> `S` -> `B'` -> `scanf GOT - 8` -> (invalid)
+* `= = =` to pop 3 elements from the stack. Stack is now `scanf GOT - 8` -> (invalid).
+* `4194364` (0x40003C, the string `%`), which sets the stack to once again `B'` -> `scanf GOT - 8` -> (invalid), but now `B'` has `("%", scanf GOT - 8)`.
+* `BR`, which defines `B'` which is now named `%`.
+* `: % 1 <&system>`. Triggers `memcpy` to write &system to scanf GOT. It happens to also overwrite the previous GOT entry (which is `malloc`) to 0, but we don't care anymore.
+* `/bin/sh` which triggers `scanf` on it which gives us a shell.
 
