@@ -18,7 +18,7 @@ First a few observations about the source:
 * There appears to be only one place where we can write memory: the `memcpy` call in `define_function`. So we'll eventually need to make `oldf->ops` point to a GOT address and `f->ops` point to some place with `system` address, such as a `stack_el`.
 
 
-# Heap Leak (just for understanding)
+# Heap Leak (not needed, but easier to understand)
 The official hint tells us we should leak both a heap and libc address. Even though in my approach I did not end up needing the heap address, it's helpful to do this first because libc address is harder to leak.
 
 * `0 0` to push two zeros to the stack. We'll use this later.
