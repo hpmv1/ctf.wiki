@@ -54,10 +54,10 @@ So here it goes:
 * `AR` to free `A'` and puts it at the top of the fastbin freelist.
 * `4194336` which aliases `A'` to a new stack element and points its name to `@` (0x400020). Stack is now `A'` -> `S` -> ...
 * `AR` which defines `A'` which is now named `@`.
-* `: @ 1 6298576`. This triggers a `memcpy` from the new `ops` that contain `(0x0, sscanf GOT - 8)` to `A'.ops` which is `A'.next` which is `S`. In other words this sets `S.next = sscanf GOT - 8`. The stack is now `A'` -> `S` -> `scanf GOT - 8` -> (invalid)
+* `: @ 1 6298576`. This triggers a `memcpy` from the new `ops` that contain `(0x0, sscanf GOT - 8)` to `A'.ops` which is `A'.next` which is `S`. In other words this sets `S.next = sscanf GOT - 8`. The stack is now `A'` -> `S` -> `sscanf GOT - 8` -> (invalid)
 * `= =` to pop `A'` and `S`. Stack is now `sscanf GOT - 8` -> (invalid).
 * `BR` which frees `B'` and puts it on top of the fastbin freelist.
-* `4194364` (0x40003C, the string `%`), which sets the stack to `B'` -> `scanf GOT - 8` -> (invalid) and also aliases the function `B'` and sets its memory to `("%", sscanf GOT - 8)`.
+* `4194364` (0x40003C, the string `%`), which sets the stack to `B'` -> `sscanf GOT - 8` -> (invalid) and also aliases the function `B'` and sets its memory to `("%", sscanf GOT - 8)`.
 * `BR`, which defines `B'` which is now named `%`.
 * `: % 1 <&system>`. Triggers `memcpy` to write &system to sscanf GOT. It happens to also overwrite the previous GOT entry (which is `malloc`) to 0, but that's OK.
 * `/bin/sh` which triggers `sscanf` on it to give us a shell.
