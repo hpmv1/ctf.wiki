@@ -18,7 +18,7 @@ First a few observations about the source:
 * There appears to be only one place where we can write memory: the `memcpy` call in `define_function`. So we'll eventually need to make `oldf->ops` point to a GOT address and `f->ops` point to some place with `system` address, such as a `stack_el`.
 
 
-# Heap Leak
+# Heap Leak (just for understanding)
 The official hint tells us we should leak both a heap and libc address. Even though in my approach I did not end up needing the heap address, it's helpful to do this first because libc address is harder to leak.
 
 * `0 0` to push two zeros to the stack. We'll use this later.
@@ -30,7 +30,7 @@ The official hint tells us we should leak both a heap and libc address. Even tho
 * `>` to invoke `F'` which pushes the address of the first `0` stack element, which is a heap address.
 * `=` to print it out.
 
-# libc leak
+# libc Leak
 To leak libc we need to supply an arbitrary address ourselves; not only that, but we also need to dereference the address before printing it. L2 leak (printf of the function's name) is the only one that dereferences, so we'll use that.
 
 * `0 0 : F 1 0 : G 1 : F 1 0 G 4194322 G`: So far the same as the heap leak. We've defined `>` whose memory is aliased to the first stack element.
@@ -62,9 +62,13 @@ So here it goes:
 * `: % 1 <&system>`. Triggers `memcpy` to write &system to sscanf GOT. It happens to also overwrite the previous GOT entry (which is `malloc`) to 0, but that's OK.
 * `/bin/sh` which triggers `sscanf` on it to give us a shell.
 
+# Input Issues
+There's just one final issue: the main() function has a bug where `line` is freed but not reset to `NULL`. This will crash the program if the second line is longer than the first because `getline` will try to realloc the buffer. Fortunately, most of the second line is not actually dependent on the first line so we'll just move part of it to the first line. We'll just have to be careful not to exceed fastbin size to trigger additional memory corruption checks.
+
+# Script
 To put it all together here's the script:
 
-```
+```python
 from pwn import *
 
 sscanf_got = 0x601bd8
