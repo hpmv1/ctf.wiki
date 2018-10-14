@@ -63,7 +63,7 @@ So here it goes:
 * `/bin/sh` which triggers `sscanf` on it to give us a shell.
 
 # Input Issues
-There's just one final issue: the main() function has a bug where `line` is freed but not reset to `NULL`. This will crash the program if the second line is longer than the first because `getline` will try to realloc the buffer. Fortunately, most of the second line is not actually dependent on the first line so we'll just move part of it to the first line. We'll just have to be careful not to exceed fastbin size to trigger additional memory corruption checks.
+There's just one final issue: the main() function has a bug where `line` is freed but not reset to `NULL`. This will crash the program if the second line is longer than the first because `getline` will try to realloc the buffer. Also, if we don't free a chunk in the same fastbin before the second line is done, we'll get a double-free crash too. Fortunately, we only need to leak a single address, and we only need to use it at the very end, so we can do it in just two lines where the first line is longer, taking care not to exceed max fastbin size which would trigger additional memory corruption checks.
 
 # Script
 To put it all together here's the script:
