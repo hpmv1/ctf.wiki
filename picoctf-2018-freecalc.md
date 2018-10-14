@@ -10,10 +10,10 @@ First a few observations about the source:
 
 * There are four places in the code that print some values (without exiting right away), let's see if any can be used to leak address information:
 
-   1. `printf("Invalid operation '%s'\n", op_string);` in `parse_op`. This is not too useful because the string is user-supplied.
-   2. `printf("Running %s\n", f->name);` in `run_op`. This can leak memory if we can control `funcdef`'s `name`.
-   3. `printf("Invalid operation '%ld'\n", op->t);` in `run_op`. This can leak if we control `funcdef`'s `ops` to point to arbitrary memory, which will likely have its first 8 bytes not be <= 8 and then we print out the value.  We do have to make sure `opcount` is small enough to not cause a segfault.
-   4. `printf("%ld\n", s1);` in `run_op` as a result of the `=` operation. This can leak if we control an `operation`'s `v`. Since `v` is a union of a `long` and a `funcdef_t*`, this is an opportunity to leak heap address if we can somehow make change the operation's type from a `FUNCTION` or `FUNCDEF` to something like `CONSTANT`.
+   1. (L1) `printf("Invalid operation '%s'\n", op_string);` in `parse_op`. This is not too useful because the string is user-supplied.
+   2. (L2) `printf("Running %s\n", f->name);` in `run_op`. This can leak memory if we can control `funcdef`'s `name`.
+   3. (L3) `printf("Invalid operation '%ld'\n", op->t);` in `run_op`. This can leak if we control `funcdef`'s `ops` to point to arbitrary memory, which will likely have its first 8 bytes not be <= 8 and then we print out the value.  We do have to make sure `opcount` is small enough to not cause a segfault.
+   4. (L4) `printf("%ld\n", s1);` in `run_op` as a result of the `=` operation. This can leak if we control an `operation`'s `v`. Since `v` is a union of a `long` and a `funcdef_t*`, this is an opportunity to leak heap address if we can somehow make change the operation's type from a `FUNCTION` or `FUNCDEF` to something like `CONSTANT`.
 
 * There appears to be only one place where we can write memory: the `memcpy` call in `define_function`. So we'll eventually need to make `oldf->ops` point to a GOT address and `f->ops` point to some place with `system` address, such as a `stack_el`.
 
@@ -22,10 +22,23 @@ First a few observations about the source:
 The official hint tells us we should leak both a heap and libc address. Let's first see how we can leak a heap address:
 
 * `0 0` to push two zeros to the stack. We'll use this later.
-* `: G 1 : F 1 0` to define an `G` that defines `F` when called. We'll denote this instance of `F` as `F1`.
-* `: F 1 0` to define `F` (this is the first definition of `F`). We'll denote this instance as `F2`.
-* `G` to redefine `F`; this frees `F1` but has no other effect.
-* `4194322` to push an element to the stack. This allocates the same memory as `F1` and overwrites its `name` to some arbitrary string (in this case I picked 0x400012 which happens to be ">"), and overwrites its `ops` to the next stack element, which is the second `0` we pushed at the beginning. That is interpreted as an operation `CONSTANT` whose value is the address of the next stack element (the first `0` we pushed).
-* `>` to invoke `F1` which pushes the address of the first `0` stack element, which is a heap address.
+* `: F 1 0` to define `F`.
+* `: G 1 : F 1 0` to define an `G` that defines `F` when called. We'll denote this instance of `F` as `F'`.
+* `G` to redefine `F`; this frees `F'` but has no other effect.
+* `4194322` to push an element to the stack. This allocates the same memory as `F'` and overwrites its `name` to some arbitrary string (in this case I picked 0x400012 which happens to be ">"), and overwrites its `ops` to the next stack element, which is the second `0` we pushed at the beginning. That is interpreted as an operation `CONSTANT` whose value is the address of the next stack element (the first `0` we pushed).
+* `G` to define `F'` again but now it has the name `>`, so it gets added to the `functions` array without freeing anything.
+* `>` to invoke `F'` which pushes the address of the first `0` stack element, which is a heap address.
 * '=' to print it out.
+
+# libc leak
+To leak libc we need to supply an arbitrary address ourselves; not only that, but we also need to dereference the address before printing it. L2 (printf of the function's name) is the only one that dereferences, so we'll use that.
+
+* `0 0 : F 1 0 : G 1 : F 1 0 G 4194322 G`: So far the same as the heap leak. We've defined `>` whose memory is aliased to the first stack element.
+* `: H 1 >` to define a function `H` that simply calls `>`. We do this because the next step will change the name of the function so we can't call it directly anymore. By defining `H`, we eagerly store a pointer to the function `>`, so we can invoke it directly later.
+* `= 6298512` to pop the stack element and then push a new one with 0x601b90 (GOT of `puts`) as the value. This overwrites `>`'s name to the address of `puts`.
+* `H` to invoke the function, which prints the name of the function (address of `puts`), and also puts the address of the first stack element to the stack.
+* `=` to print the heap address.
+
+So with that, we managed to leak both libc and heap addresses at the same time.
+
 
