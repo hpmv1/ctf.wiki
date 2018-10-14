@@ -24,11 +24,11 @@ The official hint tells us we should leak both a heap and libc address. Let's fi
 * `0 0` to push two zeros to the stack. We'll use this later.
 * `: F 1 0` to define `F`.
 * `: G 1 : F 1 0` to define an `G` that defines `F` when called. We'll denote this instance of `F` as `F'`.
-* `G` to redefine `F`; this frees `F'` but has no other effect.
+* `G` to redefine `F`; this frees `F'` and its `name` and `ops` but has no other effect. Note that `F'` is freed last.
 * `4194322` to push an element to the stack. This allocates the same memory as `F'` and overwrites its `name` to some arbitrary string (in this case I picked 0x400012 which happens to be ">"), and overwrites its `ops` to the next stack element, which is the second `0` we pushed at the beginning. That is interpreted as an operation `CONSTANT` whose value is the address of the next stack element (the first `0` we pushed).
 * `G` to define `F'` again but now it has the name `>`, so it gets added to the `functions` array without freeing anything.
 * `>` to invoke `F'` which pushes the address of the first `0` stack element, which is a heap address.
-* '=' to print it out.
+* `=` to print it out.
 
 # libc leak
 To leak libc we need to supply an arbitrary address ourselves; not only that, but we also need to dereference the address before printing it. L2 (printf of the function's name) is the only one that dereferences, so we'll use that.
@@ -41,4 +41,8 @@ To leak libc we need to supply an arbitrary address ourselves; not only that, bu
 
 So with that, we managed to leak both libc and heap addresses at the same time.
 
+# Writing to GOT
+This is tricky. We need to invoke `memcpy(<GOT addr>, <ptr to ptr to system>, ...)`, so we need to control `ops` of both the old and new function, and to do that we need some struct to alias the memory and place a user-controlled value at the +8 position, and the only one that works is `operation` which has a `v` we control. However, if we alias a `funcdef` with an `operation`, the operation type aliases the name pointer, but none of 0 - 8 are valid pointers, and we need to reference the function by name in order to redefine it to call `memcpy`. So that doesn't work.
+
+`stack_el` also seems to not work because the `next` pointer is not controlled by us... or is it? It turns out we can! 
 
